@@ -87,6 +87,23 @@ hugo new posts/2025/2025-11/2025-11-15-my-post.md
    hugo --gc --minify
    ```
 
+## Review post screenshots
+
+When you add or edit a post, open a pull request to `main`.
+After the build succeeds, sign in to GitHub and find the **Post previews** comment.
+For a pull request from a fork, review the source first. Forks can supply HTML that runs scripts.
+Select **light** or **dark** in the desktop or mobile column to open one JPEG.
+To see all screenshots, select **Full gallery (HTML)**. The post numbers match the table.
+The gallery shows desktop and mobile screenshots in light and dark themes.
+It includes drafts and scheduled posts that you change.
+If only the preview generator or build workflow changes, the gallery shows a published post.
+If there are no published posts, this check skips the sample.
+
+Each successful build updates the same comment. GitHub keeps each file for up to 30 days after upload.
+A rerun can invalidate earlier links. If the rerun fails, check the build log.
+If a link fails early, rerun all jobs in **Test Hugo build** for the pull request.
+After expiry, the next push to the open pull request triggers a new build.
+
 ## Best Practices
 
 - Use `kebab-case` for filenames (lowercase with hyphens)

@@ -1,0 +1,114 @@
+name: Link post previews
+
+on:
+  workflow_call:
+    inputs:
+      build_succeeded:
+        required: true
+        type: boolean
+  # Fork builds have read-only tokens. Handle them from the default branch.
+  workflow_run:
+    workflows: [Test Hugo build]
+    types: [completed]
+
+permissions:
+  actions: read
+  pull-requests: write
+
+jobs:
+  comment:
+    if: >-
+      github.event_name == 'pull_request' ||
+      (github.event.workflow_run.event == 'pull_request' &&
+       github.event.workflow_run.head_repository.full_name != github.repository)
+    runs-on: ubuntu-latest
+    concurrency: preview-comment-${{ github.event.pull_request.head.repo.id || github.event.workflow_run.head_repository.id }}-${{ github.event.pull_request.head.ref || github.event.workflow_run.head_branch }}
+    steps:
+      # Never check out PR code or download artifacts in this job.
+      - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          BUILD_SUCCEEDED: ${{ inputs.build_succeeded }}
+        with:
+          script: |
+            const repo = context.repo
+            const run = context.payload.workflow_run
+            const head = context.payload.pull_request?.head
+            const sha = run?.head_sha ?? head?.sha
+            const source = run?.head_repository ?? head?.repo
+            if (!source || !sha) return
+
+            // One branch can have PRs in both the fork and the upstream repository.
+            const branch = run?.head_branch ?? head.ref
+            const { data: pulls } = await github.rest.pulls.list({
+              ...repo, state: 'open', base: 'main', head: source.owner.login + ':' + branch
+            })
+            const pr = pulls.find(p => p.head.sha === sha && p.head.repo?.id === source.id)
+            if (!pr) return
+
+            const run_id = run?.id ?? context.runId
+            const comments = await github.paginate(github.rest.issues.listComments, {
+              ...repo, issue_number: pr.number, per_page: 100
+            })
+            const marker = '<!-- hugo-post-previews -->'
+            const previous = comments.find(c =>
+              c.user.login === 'github-actions[bot]' && c.body.startsWith(marker))
+            const runUrl = process.env.GITHUB_SERVER_URL + '/' + repo.owner + '/' + repo.repo +
+              '/actions/runs/' + run_id
+            const succeeded = run ? run.conclusion === 'success' : process.env.BUILD_SUCCEEDED === 'true'
+            if (!succeeded) {
+              // GitHub can remove the previous attempt's files before a rerun completes.
+              // Leave links from a different run alone.
+              if (previous?.body.includes(runUrl + '/artifacts/')) {
+                const body = marker + '\n### Post previews · ' + sha.slice(0, 7) +
+                  '\nPreviews unavailable. Rerun all jobs in [Test Hugo build](' + runUrl + ').'
+                await github.rest.issues.updateComment({ ...repo, comment_id: previous.id, body })
+              }
+              return
+            }
+
+            const artifacts = await github.paginate(github.rest.actions.listWorkflowRunArtifacts, {
+              ...repo, run_id, per_page: 100
+            })
+            // A partial rerun can reuse an earlier gallery or retry just one post.
+            // Keep the newest file per view, never mixing two gallery generations.
+            const previews = new Map()
+            for (const artifact of artifacts) {
+              const match = /^attempt-([1-9]\d*)-(post-.+)$/.exec(artifact.name)
+              if (!match || artifact.expired) continue
+              const [, attempt, name] = match
+              if (Number(attempt) > (previews.get(name)?.attempt ?? 0)) {
+                previews.set(name, { id: artifact.id, attempt: Number(attempt) })
+              }
+            }
+            const gallery = previews.get('post-previews.html')
+            if (!gallery && !previous) return
+
+            const base = runUrl + '/artifacts/'
+            let message = 'No posts to preview.'
+            if (gallery) {
+              message = '[Full gallery (HTML)](' + base + gallery.id + ') · Retained for up to 30 days from upload'
+              const posts = new Map()
+              for (const [name, artifact] of previews) {
+                const match = /^post-([1-9]\d*)-(desktop|mobile)-(light|dark)\.jpg$/.exec(name)
+                if (!match || artifact.attempt < gallery.attempt) continue
+                const [, post, device, theme] = match
+                if (!posts.has(post)) posts.set(post, {})
+                posts.get(post)[device + theme] = '[' + theme + '](' + base + artifact.id + ')'
+              }
+              if (posts.size) {
+                message += '\n\n| Post | Desktop JPEG | Mobile JPEG |\n| --- | --- | --- |'
+                for (const [post, links] of [...posts].sort(([a], [b]) => a - b)) {
+                  const pair = device => ['light', 'dark'].map(t => links[device + t] || '–').join(' · ')
+                  message += '\n| ' + post + ' | ' + pair('desktop') + ' | ' + pair('mobile') + ' |'
+                }
+              }
+            }
+            const warning = run && gallery
+              ? '**Untrusted fork artifact.** This HTML can run scripts. Review the source before opening it.\n\n'
+              : ''
+            const body = marker + '\n### Post previews · ' + sha.slice(0, 7) + '\n' + warning + message
+            if (previous) {
+              await github.rest.issues.updateComment({ ...repo, comment_id: previous.id, body })
+            } else {
+              await github.rest.issues.createComment({ ...repo, issue_number: pr.number, body })
+            }

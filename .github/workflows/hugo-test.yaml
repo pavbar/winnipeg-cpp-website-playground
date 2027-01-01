@@ -16,6 +16,9 @@ defaults:
 jobs:
   test-build:
     runs-on: ubuntu-latest
+    outputs:
+      posts: ${{ steps.capture.outputs.posts }}
+      gallery: ${{ steps.gallery.outputs.artifact-id }}
     env:
       DART_SASS_VERSION: 1.93.2
       GO_VERSION: 1.25.1
@@ -91,3 +94,119 @@ jobs:
         with:
           path: ${{ runner.temp }}/hugo_cache
           key: ${{ steps.cache-restore.outputs.cache-primary-key }}
+
+      - name: Test preview selection and reruns
+        run: |
+          python3 -B .github/scripts/test_post_previews.py
+          node --test .github/scripts/test_preview_comment.cjs
+
+      - name: Capture post previews
+        id: capture
+        if: github.event_name == 'pull_request'
+        timeout-minutes: 10
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if git diff --quiet --diff-filter=ACMR "$BASE...$HEAD" -- content/posts/ \
+              .github/scripts/post_previews.py .github/workflows/hugo-test.yaml; then
+            exit 0
+          fi
+          python3 -m venv "$RUNNER_TEMP/preview-env"
+          source "$RUNNER_TEMP/preview-env/bin/activate"
+          pip install playwright==1.66.1
+          python -m playwright install chromium --only-shell
+          python .github/scripts/post_previews.py "$BASE" "$HEAD" \
+            "$RUNNER_TEMP/attempt-$GITHUB_RUN_ATTEMPT-post-previews.html"
+
+      - name: Upload post previews
+        id: gallery
+        if: github.event_name == 'pull_request'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: attempt-${{ github.run_attempt }}-post-previews.html
+          path: ${{ runner.temp }}/attempt-${{ github.run_attempt }}-post-previews.html
+          archive: false
+          retention-days: 30
+          if-no-files-found: ignore
+
+  screenshots:
+    needs: test-build
+    if: needs.test-build.outputs.posts != ''
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+    strategy:
+      matrix:
+        post: ${{ fromJSON(needs.test-build.outputs.posts) }}
+    steps:
+      - name: Extract the four JPEGs for this post
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GALLERY: ${{ needs.test-build.outputs.gallery }}
+          POST: ${{ matrix.post }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$GALLERY/zip" > gallery.html
+          python3 - <<'PYTHON'
+          import base64, os, re
+          from pathlib import Path
+
+          attempt = os.environ['GITHUB_RUN_ATTEMPT']
+          post = int(os.environ['POST'])
+          images = re.findall(r'data:image/jpeg;base64,([A-Za-z0-9+/=]+)"', Path('gallery.html').read_text())
+          views = ['desktop-light', 'desktop-dark', 'mobile-light', 'mobile-dark']
+          for index, view in enumerate(views):
+              image = images[4 * (post - 1) + index]
+              filename = f'attempt-{attempt}-post-{post}-{view}.jpg'
+              Path(filename).write_bytes(base64.b64decode(image, validate=True))
+          PYTHON
+
+      - name: Upload desktop light screenshot
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: attempt-${{ github.run_attempt }}-post-${{ matrix.post }}-desktop-light.jpg
+          path: attempt-${{ github.run_attempt }}-post-${{ matrix.post }}-desktop-light.jpg
+          archive: false
+          retention-days: 30
+          if-no-files-found: error
+
+      - name: Upload desktop dark screenshot
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: attempt-${{ github.run_attempt }}-post-${{ matrix.post }}-desktop-dark.jpg
+          path: attempt-${{ github.run_attempt }}-post-${{ matrix.post }}-desktop-dark.jpg
+          archive: false
+          retention-days: 30
+          if-no-files-found: error
+
+      - name: Upload mobile light screenshot
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: attempt-${{ github.run_attempt }}-post-${{ matrix.post }}-mobile-light.jpg
+          path: attempt-${{ github.run_attempt }}-post-${{ matrix.post }}-mobile-light.jpg
+          archive: false
+          retention-days: 30
+          if-no-files-found: error
+
+      - name: Upload mobile dark screenshot
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: attempt-${{ github.run_attempt }}-post-${{ matrix.post }}-mobile-dark.jpg
+          path: attempt-${{ github.run_attempt }}-post-${{ matrix.post }}-mobile-dark.jpg
+          archive: false
+          retention-days: 30
+          if-no-files-found: error
+
+  preview-comment:
+    needs: [test-build, screenshots]
+    if: >-
+      always() && github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    permissions:
+      actions: read
+      pull-requests: write
+    uses: ./.github/workflows/preview-comment.yaml
+    with:
+      build_succeeded: >-
+        ${{ needs.test-build.result == 'success' &&
+            (needs.screenshots.result == 'success' || needs.screenshots.result == 'skipped') }}

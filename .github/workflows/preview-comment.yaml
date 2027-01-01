@@ -41,8 +41,10 @@ jobs:
             if (!pr) return
 
             const run_id = run?.id ?? context.runId
-            const { data } = await github.rest.actions.listWorkflowRunArtifacts({ ...repo, run_id })
-            const gallery = data.artifacts.find(a => !a.expired && a.name === 'post-previews.html')
+            const artifacts = await github.paginate(github.rest.actions.listWorkflowRunArtifacts, {
+              ...repo, run_id, per_page: 100
+            })
+            const gallery = artifacts.find(a => !a.expired && a.name === 'post-previews.html')
             const comments = await github.paginate(github.rest.issues.listComments, {
               ...repo, issue_number: pr.number, per_page: 100
             })
@@ -51,11 +53,27 @@ jobs:
               c.user.login === 'github-actions[bot]' && c.body.startsWith(marker))
             if (!gallery && !previous) return
 
-            const url = process.env.GITHUB_SERVER_URL + '/' + repo.owner + '/' + repo.repo +
-              '/actions/runs/' + run_id + '/artifacts/' + gallery?.id
-            const message = gallery
-              ? '[Download desktop and mobile screenshots (HTML)](' + url + ') · Light and dark themes · Available for 30 days'
-              : 'No posts to preview.'
+            const base = process.env.GITHUB_SERVER_URL + '/' + repo.owner + '/' + repo.repo +
+              '/actions/runs/' + run_id + '/artifacts/'
+            let message = 'No posts to preview.'
+            if (gallery) {
+              message = '[Full gallery (HTML)](' + base + gallery.id + ') · Available for 30 days'
+              const posts = new Map()
+              for (const artifact of artifacts) {
+                const match = /^post-([1-9]\d*)-(desktop|mobile)-(light|dark)\.jpg$/.exec(artifact.name)
+                if (!match || artifact.expired) continue
+                const [, post, device, theme] = match
+                if (!posts.has(post)) posts.set(post, {})
+                posts.get(post)[device + theme] = '[' + theme + '](' + base + artifact.id + ')'
+              }
+              if (posts.size) {
+                message += '\n\n| Post | Desktop JPEG | Mobile JPEG |\n| --- | --- | --- |'
+                for (const [post, links] of [...posts].sort(([a], [b]) => a - b)) {
+                  const pair = device => ['light', 'dark'].map(t => links[device + t] || '–').join(' · ')
+                  message += '\n| ' + post + ' | ' + pair('desktop') + ' | ' + pair('mobile') + ' |'
+                }
+              }
+            }
             const warning = run && gallery
               ? '**Untrusted fork artifact.** This HTML can run scripts. Review the source before opening it.\n\n'
               : ''

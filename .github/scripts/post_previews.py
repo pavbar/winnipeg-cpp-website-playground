@@ -6,6 +6,7 @@ from functools import partial
 from html import escape
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 import io
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -79,14 +80,17 @@ def main(base, head, destination):
 <style>body{font:16px system-ui;margin:2vw;background:#eef1f5;color:#152336}
 img{max-width:100%;box-shadow:0 2px 12px #15233624}h2{margin-top:2em}</style>
 <h1>Post previews</h1>""", file=output)
-            for post in posts:
+            for number, post in enumerate(posts, 1):
                 url = post["permalink"]
                 if not url.startswith(origin):
                     raise ValueError("Expected a local post URL")
-                print(f'<h2>{escape(post["title"])}</h2><code>{escape(post["path"])}</code>', file=output)
+                print(f'<h2>Post {number} · {escape(post["title"])}</h2><code>{escape(post["path"])}</code>', file=output)
                 capture(browser, url, output)
             browser.close()
         server.shutdown()
+        if "GITHUB_OUTPUT" in os.environ:
+            with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+                print("posts=" + json.dumps(list(range(1, len(posts) + 1))), file=output)
 
 
 if __name__ == "__main__":

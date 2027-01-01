@@ -44,7 +44,18 @@ jobs:
             const artifacts = await github.paginate(github.rest.actions.listWorkflowRunArtifacts, {
               ...repo, run_id, per_page: 100
             })
-            const gallery = artifacts.find(a => !a.expired && a.name === 'post-previews.html')
+            // A partial rerun can reuse an earlier gallery or retry just one post.
+            // Keep the newest file per view, never mixing two gallery generations.
+            const previews = new Map()
+            for (const artifact of artifacts) {
+              const match = /^attempt-([1-9]\d*)-(post-.+)$/.exec(artifact.name)
+              if (!match || artifact.expired) continue
+              const [, attempt, name] = match
+              if (Number(attempt) > (previews.get(name)?.attempt ?? 0)) {
+                previews.set(name, { id: artifact.id, attempt: Number(attempt) })
+              }
+            }
+            const gallery = previews.get('post-previews.html')
             const comments = await github.paginate(github.rest.issues.listComments, {
               ...repo, issue_number: pr.number, per_page: 100
             })
@@ -57,11 +68,11 @@ jobs:
               '/actions/runs/' + run_id + '/artifacts/'
             let message = 'No posts to preview.'
             if (gallery) {
-              message = '[Full gallery (HTML)](' + base + gallery.id + ') · Available for 30 days'
+              message = '[Full gallery (HTML)](' + base + gallery.id + ') · Retained for up to 30 days from upload'
               const posts = new Map()
-              for (const artifact of artifacts) {
-                const match = /^post-([1-9]\d*)-(desktop|mobile)-(light|dark)\.jpg$/.exec(artifact.name)
-                if (!match || artifact.expired) continue
+              for (const [name, artifact] of previews) {
+                const match = /^post-([1-9]\d*)-(desktop|mobile)-(light|dark)\.jpg$/.exec(name)
+                if (!match || artifact.attempt < gallery.attempt) continue
                 const [, post, device, theme] = match
                 if (!posts.has(post)) posts.set(post, {})
                 posts.get(post)[device + theme] = '[' + theme + '](' + base + artifact.id + ')'

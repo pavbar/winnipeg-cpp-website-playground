@@ -2,6 +2,7 @@
 
 import base64
 import csv
+from datetime import datetime
 from functools import partial
 from html import escape
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -17,15 +18,23 @@ import threading
 VIEWS = {"Desktop": (1440, 1000), "Mobile": (390, 844)}
 
 
-def select_posts(changes, pages):
-    posts = [p for p in pages if p["kind"] == "page" and p["section"] == "posts"]
-    selected = [p for p in posts if p["path"] in changes]
-    if not selected and posts and changes.intersection({
-        ".github/scripts/post_previews.py", ".github/workflows/hugo-test.yaml",
-    }):
-        # Exercise the preview pipeline itself without adding a dummy post.
-        return [max(posts, key=lambda p: p["date"])]
-    return selected
+def select_posts(changes, env):
+    def list_posts(scope):
+        listing = subprocess.check_output(["hugo", "list", scope], env=env, text=True)
+        return [page for page in csv.DictReader(io.StringIO(listing))
+                if page["kind"] == "page" and page["section"] == "posts"]
+
+    selected = [p for p in list_posts("all") if p["path"] in changes]
+    if selected:
+        return selected, ["-D", "-F", "-E"]
+
+    if changes.intersection({".github/scripts/post_previews.py", ".github/workflows/hugo-test.yaml"}):
+        # Use the normal published build for a workflow-only sample, including its navigation.
+        published = list_posts("published")
+        if published:
+            latest = max(published, key=lambda p: datetime.fromisoformat(p["date"].replace("Z", "+00:00")))
+            return [latest], []
+    return [], []
 
 
 def capture(browser, url, output):
@@ -62,15 +71,14 @@ def main(base, head, destination):
     ) as server:
         origin = f"http://127.0.0.1:{server.server_port}/"
         env = dict(os.environ, HUGO_BASEURL=origin)
-        listing = subprocess.check_output(["hugo", "list", "all"], env=env, text=True)
-        posts = select_posts(changes, csv.DictReader(io.StringIO(listing)))
+        posts, flags = select_posts(changes, env)
         if not posts:
             print("No post previews requested.")
             return
 
         from playwright.sync_api import sync_playwright
 
-        subprocess.run(["hugo", "--minify", "-D", "-F", "-E", "-d", site], env=env, check=True)
+        subprocess.run(["hugo", "--minify", *flags, "-d", site], env=env, check=True)
         threading.Thread(target=server.serve_forever, daemon=True).start()
         with sync_playwright() as driver, Path(destination).open("w", encoding="utf-8") as output:
             browser = driver.chromium.launch()

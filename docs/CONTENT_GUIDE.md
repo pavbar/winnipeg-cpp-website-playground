@@ -95,10 +95,14 @@ For a pull request from a fork, review the source first. Forks can supply HTML t
 Select **light** or **dark** in the desktop or mobile column to open one JPEG.
 To see all screenshots, select **Full gallery (HTML)**. The post numbers match the table.
 The gallery shows desktop and mobile screenshots in light and dark themes.
-It includes drafts and scheduled posts.
+It includes drafts and scheduled posts that you change.
+If only the preview generator or build workflow changes, the gallery shows a published post.
+If there are no published posts, this check skips the sample.
 
-Each successful build updates the same comment. All preview links expire after 30 days.
-If the link expires, the next push to the open pull request triggers a new build.
+Each successful build updates the same comment. GitHub keeps each file for up to 30 days after upload.
+A failed rerun leaves the previous files available until they expire.
+If a link fails early, rerun all jobs in **Test Hugo build** for the pull request.
+After expiry, the next push to the open pull request triggers a new build.
 
 ## Best Practices
 

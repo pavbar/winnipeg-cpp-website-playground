@@ -95,6 +95,11 @@ jobs:
           path: ${{ runner.temp }}/hugo_cache
           key: ${{ steps.cache-restore.outputs.cache-primary-key }}
 
+      - name: Test preview selection and reruns
+        run: |
+          python3 -B .github/scripts/test_post_previews.py
+          node --test .github/scripts/test_preview_comment.cjs
+
       - name: Capture post previews
         id: capture
         if: github.event_name == 'pull_request'
@@ -111,19 +116,19 @@ jobs:
           source "$RUNNER_TEMP/preview-env/bin/activate"
           pip install playwright==1.66.1
           python -m playwright install chromium --only-shell
-          python .github/scripts/post_previews.py "$BASE" "$HEAD" "$RUNNER_TEMP/post-previews.html"
+          python .github/scripts/post_previews.py "$BASE" "$HEAD" \
+            "$RUNNER_TEMP/attempt-$GITHUB_RUN_ATTEMPT-post-previews.html"
 
       - name: Upload post previews
         id: gallery
         if: github.event_name == 'pull_request'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: post-previews.html
-          path: ${{ runner.temp }}/post-previews.html
+          name: attempt-${{ github.run_attempt }}-post-previews.html
+          path: ${{ runner.temp }}/attempt-${{ github.run_attempt }}-post-previews.html
           archive: false
           retention-days: 30
           if-no-files-found: ignore
-          overwrite: true
 
   screenshots:
     needs: test-build
@@ -146,53 +151,51 @@ jobs:
           import base64, os, re
           from pathlib import Path
 
+          attempt = os.environ['GITHUB_RUN_ATTEMPT']
           post = int(os.environ['POST'])
           images = re.findall(r'data:image/jpeg;base64,([A-Za-z0-9+/=]+)"', Path('gallery.html').read_text())
           views = ['desktop-light', 'desktop-dark', 'mobile-light', 'mobile-dark']
           for index, view in enumerate(views):
               image = images[4 * (post - 1) + index]
-              Path(f'post-{post}-{view}.jpg').write_bytes(base64.b64decode(image, validate=True))
+              filename = f'attempt-{attempt}-post-{post}-{view}.jpg'
+              Path(filename).write_bytes(base64.b64decode(image, validate=True))
           PYTHON
 
       - name: Upload desktop light screenshot
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: post-${{ matrix.post }}-desktop-light.jpg
-          path: post-${{ matrix.post }}-desktop-light.jpg
+          name: attempt-${{ github.run_attempt }}-post-${{ matrix.post }}-desktop-light.jpg
+          path: attempt-${{ github.run_attempt }}-post-${{ matrix.post }}-desktop-light.jpg
           archive: false
           retention-days: 30
           if-no-files-found: error
-          overwrite: true
 
       - name: Upload desktop dark screenshot
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: post-${{ matrix.post }}-desktop-dark.jpg
-          path: post-${{ matrix.post }}-desktop-dark.jpg
+          name: attempt-${{ github.run_attempt }}-post-${{ matrix.post }}-desktop-dark.jpg
+          path: attempt-${{ github.run_attempt }}-post-${{ matrix.post }}-desktop-dark.jpg
           archive: false
           retention-days: 30
           if-no-files-found: error
-          overwrite: true
 
       - name: Upload mobile light screenshot
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: post-${{ matrix.post }}-mobile-light.jpg
-          path: post-${{ matrix.post }}-mobile-light.jpg
+          name: attempt-${{ github.run_attempt }}-post-${{ matrix.post }}-mobile-light.jpg
+          path: attempt-${{ github.run_attempt }}-post-${{ matrix.post }}-mobile-light.jpg
           archive: false
           retention-days: 30
           if-no-files-found: error
-          overwrite: true
 
       - name: Upload mobile dark screenshot
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: post-${{ matrix.post }}-mobile-dark.jpg
-          path: post-${{ matrix.post }}-mobile-dark.jpg
+          name: attempt-${{ github.run_attempt }}-post-${{ matrix.post }}-mobile-dark.jpg
+          path: attempt-${{ github.run_attempt }}-post-${{ matrix.post }}-mobile-dark.jpg
           archive: false
           retention-days: 30
           if-no-files-found: error
-          overwrite: true
 
   preview-comment:
     needs: [test-build, screenshots]

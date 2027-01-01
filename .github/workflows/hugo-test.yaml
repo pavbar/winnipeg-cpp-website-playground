@@ -91,3 +91,39 @@ jobs:
         with:
           path: ${{ runner.temp }}/hugo_cache
           key: ${{ steps.cache-restore.outputs.cache-primary-key }}
+
+      - name: Capture post previews
+        if: github.event_name == 'pull_request'
+        timeout-minutes: 10
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if git diff --quiet --diff-filter=ACMR "$BASE...$HEAD" -- content/posts/ \
+              .github/scripts/post_previews.py .github/workflows/hugo-test.yaml; then
+            exit 0
+          fi
+          python3 -m venv "$RUNNER_TEMP/preview-env"
+          source "$RUNNER_TEMP/preview-env/bin/activate"
+          pip install playwright==1.66.1
+          python -m playwright install chromium --only-shell
+          python .github/scripts/post_previews.py "$BASE" "$HEAD" "$RUNNER_TEMP/post-previews.html"
+
+      - name: Upload post previews
+        if: github.event_name == 'pull_request'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: post-previews.html
+          path: ${{ runner.temp }}/post-previews.html
+          archive: false
+          retention-days: 30
+          if-no-files-found: ignore
+          overwrite: true
+
+  preview-comment:
+    needs: test-build
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    permissions:
+      actions: read
+      pull-requests: write
+    uses: ./.github/workflows/preview-comment.yaml

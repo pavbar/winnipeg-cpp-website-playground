@@ -1,0 +1,67 @@
+name: Link post previews
+
+on:
+  workflow_call:
+  # Fork builds have read-only tokens. Handle them from the default branch.
+  workflow_run:
+    workflows: [Test Hugo build]
+    types: [completed]
+
+permissions:
+  actions: read
+  pull-requests: write
+
+jobs:
+  comment:
+    if: >-
+      github.event_name == 'pull_request' ||
+      (github.event.workflow_run.event == 'pull_request' &&
+       github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.head_repository.full_name != github.repository)
+    runs-on: ubuntu-latest
+    concurrency: preview-comment-${{ github.event.pull_request.head.repo.id || github.event.workflow_run.head_repository.id }}-${{ github.event.pull_request.head.ref || github.event.workflow_run.head_branch }}
+    steps:
+      # Never check out PR code or download artifacts in this job.
+      - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const repo = context.repo
+            const run = context.payload.workflow_run
+            const head = context.payload.pull_request?.head
+            const sha = run?.head_sha ?? head?.sha
+            const source = run?.head_repository ?? head?.repo
+            if (!source || !sha) return
+
+            // One branch can have PRs in both the fork and the upstream repository.
+            const branch = run?.head_branch ?? head.ref
+            const { data: pulls } = await github.rest.pulls.list({
+              ...repo, state: 'open', base: 'main', head: source.owner.login + ':' + branch
+            })
+            const pr = pulls.find(p => p.head.sha === sha && p.head.repo?.id === source.id)
+            if (!pr) return
+
+            const run_id = run?.id ?? context.runId
+            const { data } = await github.rest.actions.listWorkflowRunArtifacts({ ...repo, run_id })
+            const gallery = data.artifacts.find(a => !a.expired && a.name === 'post-previews.html')
+            const comments = await github.paginate(github.rest.issues.listComments, {
+              ...repo, issue_number: pr.number, per_page: 100
+            })
+            const marker = '<!-- hugo-post-previews -->'
+            const previous = comments.find(c =>
+              c.user.login === 'github-actions[bot]' && c.body.startsWith(marker))
+            if (!gallery && !previous) return
+
+            const url = process.env.GITHUB_SERVER_URL + '/' + repo.owner + '/' + repo.repo +
+              '/actions/runs/' + run_id + '/artifacts/' + gallery?.id
+            const message = gallery
+              ? '[Download desktop and mobile screenshots (HTML)](' + url + ') · Light and dark themes · Available for 30 days'
+              : 'No posts to preview.'
+            const warning = run && gallery
+              ? '**Untrusted fork artifact.** This HTML can run scripts. Review the source before opening it.\n\n'
+              : ''
+            const body = marker + '\n### Post previews · ' + sha.slice(0, 7) + '\n' + warning + message
+            if (previous) {
+              await github.rest.issues.updateComment({ ...repo, comment_id: previous.id, body })
+            } else {
+              await github.rest.issues.createComment({ ...repo, issue_number: pr.number, body })
+            }

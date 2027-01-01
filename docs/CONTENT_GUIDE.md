@@ -87,6 +87,18 @@ hugo new posts/2025/2025-11/2025-11-15-my-post.md
    hugo --gc --minify
    ```
 
+## Review post screenshots
+
+When you add or edit a post, open a pull request to `main`.
+After the build succeeds, sign in to GitHub and find the **Post previews** comment.
+For a pull request from a fork, review the source first. Forks can supply HTML that runs scripts.
+Select **Download desktop and mobile screenshots (HTML)**.
+The gallery shows desktop and mobile screenshots in light and dark themes.
+It includes drafts and scheduled posts.
+
+Each successful build updates the same comment. The gallery expires after 30 days.
+If the link expires, the next push to the open pull request triggers a new build.
+
 ## Best Practices
 
 - Use `kebab-case` for filenames (lowercase with hyphens)

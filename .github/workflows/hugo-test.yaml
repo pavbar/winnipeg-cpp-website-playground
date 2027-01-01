@@ -200,10 +200,13 @@ jobs:
   preview-comment:
     needs: [test-build, screenshots]
     if: >-
-      !cancelled() && needs.test-build.result == 'success' &&
-      needs.screenshots.result != 'failure' && github.event_name == 'pull_request' &&
+      always() && github.event_name == 'pull_request' &&
       github.event.pull_request.head.repo.full_name == github.repository
     permissions:
       actions: read
       pull-requests: write
     uses: ./.github/workflows/preview-comment.yaml
+    with:
+      build_succeeded: >-
+        ${{ needs.test-build.result == 'success' &&
+            (needs.screenshots.result == 'success' || needs.screenshots.result == 'skipped') }}

@@ -100,7 +100,7 @@ If only the preview generator or build workflow changes, the gallery shows a pub
 If there are no published posts, this check skips the sample.
 
 Each successful build updates the same comment. GitHub keeps each file for up to 30 days after upload.
-A failed rerun leaves the previous files available until they expire.
+A rerun can invalidate earlier links. If the rerun fails, check the build log.
 If a link fails early, rerun all jobs in **Test Hugo build** for the pull request.
 After expiry, the next push to the open pull request triggers a new build.
 

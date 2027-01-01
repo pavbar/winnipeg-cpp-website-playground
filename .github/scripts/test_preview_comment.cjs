@@ -13,7 +13,7 @@ test('full and partial reruns link only the latest gallery and its images', asyn
   const head = { repo: source, sha: 'abcdef1', ref: 'posts' }
   const context = {
     repo: { owner: 'group', repo: 'site' },
-    payload: { workflow_run: { id: 42, head_repository: source, head_sha: head.sha, head_branch: head.ref } },
+    payload: { workflow_run: { id: 42, conclusion: 'success', head_repository: source, head_sha: head.sha, head_branch: head.ref } },
   }
   const artifacts = [
     { id: 1, name: 'attempt-1-post-previews.html' },
@@ -25,13 +25,17 @@ test('full and partial reruns link only the latest gallery and its images', asyn
     { id: 7, name: 'attempt-9-post-previews.html' },
   ]
   const actions = { listWorkflowRunArtifacts: () => artifacts }
-  let calls = 0
+  const comments = []
   const issues = {
-    listComments: () => [],
+    listComments: () => comments,
     createComment: ({ body }) => {
-      calls++
+      comments.push({ id: 12, user: { login: 'github-actions[bot]' }, body })
       assert.match(body, /Untrusted fork artifact/)
       assert.deepEqual(body.match(/artifacts\/\d+/g), ['artifacts/3', 'artifacts/6', 'artifacts/4'])
+    },
+    updateComment: ({ comment_id, body }) => {
+      assert.equal(comment_id, 12)
+      comments[0].body = body
     },
   }
   const pulls = { list: () => ({ data: [{ number: 8, head }] }) }
@@ -40,5 +44,14 @@ test('full and partial reruns link only the latest gallery and its images', asyn
     paginate: fn => fn(),
   }
   await comment(context, github)
-  assert.equal(calls, 1)
+  assert.equal(comments.length, 1)
+  const run = context.payload.workflow_run
+  run.conclusion = 'failure'
+  run.id = 43
+  await comment(context, github)
+  assert.match(comments[0].body, /artifacts\/3/)
+  run.id = 42
+  await comment(context, github)
+  assert.doesNotMatch(comments[0].body, /artifacts\//)
+  assert.match(comments[0].body, /Rerun all jobs/)
 })
